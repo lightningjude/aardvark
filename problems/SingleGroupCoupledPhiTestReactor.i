@@ -3,7 +3,7 @@
   parallel_type = DISTRIBUTED
   [fmg]
     type = FileMeshGenerator
-    file = 'reactor_fat2_16.cpa.gz' # Must match main_neutronics.i exactly
+    file = 'reactor_fat2_16.cpa.gz' # Must be the file name from SingleGroupCoupledMeshMaker
   []
 []
 [Variables]

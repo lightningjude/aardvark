@@ -4,7 +4,7 @@ pwr = 1.0e5
   parallel_type = DISTRIBUTED
   [fmg]
     type = FileMeshGenerator
-    file = 'reactor_fat2_16.cpa.gz' # Must match main_neutronics.i exactly
+    file = 'reactor_fat2_16.cpa.gz' # Must be same as in SingleGroupCoupledPhi...
   []
 []
 
@@ -150,7 +150,7 @@ pwr = 1.0e5
 []
 
 [Outputs]
-  # Keep sub-app silent on disk since main_neutronics.i writes phi, T, and power_density
+  # Since the main file will output everything, we don't want any output from this
   exodus = false
   nemesis = false
 []
