@@ -1,5 +1,8 @@
 
 
+#Broken old work, do not run, it will take forever, and then crash
+
+
 #Total power
 pwr = 1.0e5
 
