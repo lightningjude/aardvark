@@ -19,6 +19,9 @@ protected:
   const Real _k_th_val;
   const Real _doppler_coeff;
   const Real _T_ref;
+  const Real _target_power;
+
+  const PostprocessorValue * const _phi_integral;
 
   // Coupled variables (AD values so automatic differentiation tracks derivatives!)
   const ADVariableValue & _phi;
@@ -31,4 +34,5 @@ protected:
   ADMaterialProperty<Real> & _kappa_sigma_f;
   ADMaterialProperty<Real> & _k_th;
   ADMaterialProperty<Real> & _power_density;
+
 };

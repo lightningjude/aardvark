@@ -19,6 +19,11 @@ ReactorMaterial::validParams()
   params.addRequiredCoupledVar("phi", "Scalar neutron flux variable");
   params.addRequiredCoupledVar("T", "Temperature variable [K]");
 
+  params.addParam<PostprocessorName>(
+      "phi_integral",
+      "Optional postprocessor giving the integral of phi over fuel for power normalization");
+  params.addParam<Real>("target_power", 0.0, "Target total reactor thermal power [W]");
+
   return params;
 }
 
@@ -31,6 +36,8 @@ ReactorMaterial::ReactorMaterial(const InputParameters & parameters)
     _k_th_val(getParam<Real>("k_th")),
     _doppler_coeff(getParam<Real>("doppler_coeff")),
     _T_ref(getParam<Real>("T_ref")),
+    _target_power(getParam<Real>("target_power")),
+    _phi_integral(isParamValid("phi_integral") ? &getPostprocessorValue("phi_integral") : nullptr),
     _phi(adCoupledValue("phi")),
     _T(adCoupledValue("T")),
     _D(declareADProperty<Real>("D")),
@@ -53,8 +60,12 @@ ReactorMaterial::computeQpProperties()
   _k_th[_qp] = _k_th_val/100.0;
 
   // Doppler temperature feedback (safely zero if doppler_coeff = 0 in clad/reflector)
-  _sigma_a[_qp] = _sigma_a_ref * (1.0 + _doppler_coeff * (sqrt(_T[_qp]) - sqrt(_T_ref)));
+  const ADReal T_safe = (_T[_qp] > 1.0) ? _T[_qp] : ADReal(1.0);
+  _sigma_a[_qp] = _sigma_a_ref * (1.0 + _doppler_coeff * (sqrt(T_safe) - sqrt(_T_ref)));
 
   // Local volumetric power density q''' = kappa * Sigma_f * phi
-  _power_density[_qp] = _kappa_sigma_f_val * _phi[_qp];
+  if (_phi_integral && *_phi_integral > 0.0 && _target_power > 0.0)
+    _power_density[_qp] = (_target_power / (*_phi_integral)) * _phi[_qp];
+  else
+    _power_density[_qp] = _kappa_sigma_f_val * _phi[_qp];
 }

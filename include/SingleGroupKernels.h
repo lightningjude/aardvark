@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ADKernel.h"
+
 #include "ADIntegratedBC.h"
 
 class SingleGroupNeutronLossKernel : public ADKernel

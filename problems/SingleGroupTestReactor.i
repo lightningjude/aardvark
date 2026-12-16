@@ -1,9 +1,11 @@
-# 1-Group Coupled Neutronics + Heat Conduction Eigenvalue Problem (1D Half-Slab)
-# Left boundary (x = 0): Reflective / Insulated symmetry (natural BC, omitted from [BCs])
-# Right boundary (x = 50 cm): Vacuum BC for phi, fixed temperature (580 K) for T
+
+
+#Total power
+pwr = 1.0e5
 
 [Mesh]
   final_generator = fat2
+  parallel_type = DISTRIBUTED
   [pin]
     type = HexagonConcentricCircleAdaptiveBoundaryMeshGenerator
     num_sectors_per_side = '4 4 4 4 4 4'
@@ -77,8 +79,9 @@
     type = PeripheralTriangleMeshGenerator
     input = 'sup_pat'
     peripheral_ring_block_name = 'cool'
-    peripheral_ring_radius = 195
+    peripheral_ring_radius = 205
     peripheral_ring_num_segments = 100
+    external_boundary_name = 'ring'
   []
   [fat2]
     type = AdvancedExtruderGenerator
@@ -97,7 +100,7 @@
   [phi]
     order = FIRST
     family = LAGRANGE
-    initial_condition = 1.0e13
+    initial_condition = 1.0
   []
   [T]
     order = FIRST
@@ -116,6 +119,8 @@
     type = SingleGroupNeutronFissionKernel
     variable = phi
     extra_vector_tags = 'eigen'
+    extra_matrix_tags = 'eigen'
+    block = 'fuel'
   []
 
   # --- 2. Heat Conduction Kernels (Core Framework Objects) ---
@@ -127,11 +132,12 @@
   []
   # Volumetric fission heat source: - (kappa * Sigma_f * phi) * v
   [fission_heat_source]
-    block = 'fuel'
-    type = ADCoupledForce
+    type = NormalizedFissionHeatKernel
     variable = T
-    v = phi
-    coef = 3.69e-13 # kappa * Sigma_f [W*cm^2 / n]
+    block = 'fuel'
+    power_density_prop = power_density_mat
+    unnormalized_power = unnormalized_power
+    target_power = ${pwr}
   []
 []
 
@@ -149,6 +155,8 @@
     k_th = 28 #W/(m*K)
     doppler_coeff = 0.002
     T_ref = 800
+    phi_integral = phi_fuel_integral
+    target_power = ${pwr}
   []
   [cool]
     #Fast Spectrum 19.75% HALEU
@@ -180,7 +188,25 @@
   []
 []
 
+[BCs]
+  [vacuum_outer]
+    type = VacuumBC
+    variable = phi
+    boundary = 'ring Top Bottom'
+  []
+  [temp_outer]
+    type = DirichletBC
+    variable = T
+    boundary = 'ring Top Bottom'
+    value = 580.0
+  []
+[]
+
 [AuxVariables]
+  [unnorm_power_density]
+    order = CONSTANT
+    family = MONOMIAL
+  []
   [power_density]
     order = CONSTANT
     family = MONOMIAL
@@ -188,78 +214,144 @@
 []
 
 [AuxKernels]
-  [project_power_density]
+  [project_unnorm_power]
     type = ADMaterialRealAux
-    variable = power_density
+    variable = unnorm_power_density
     property = power_density_mat
-    execute_on = 'INITIAL LINEAR TIMESTEP_END'
+    block = 'fuel'
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [project_power_density]
+    type = NormalizationAux
+    variable = power_density
+    source_variable = unnorm_power_density
+    normalization = unnormalized_power
+    normal_factor = ${pwr}
+    block = 'fuel'
+    execute_on = 'INITIAL TIMESTEP_END'
   []
 []
 
-[BCs]
-  [vacuum_outer]
-    type = VacuumBC
-    variable = phi
-    boundary = 'edges Top Bottom'
-  []
-  [temp_outer]
-    type = DirichletBC
-    variable = T
-    boundary = 'edges Top Bottom'
-    value = 580.0
+[Preconditioning]
+  active = 'FSP'
+  [FSP]
+    type = FSP
+    topsplit = 'phi_T'
+    full = true
+    [phi_T]
+      splitting = 'phi T'
+      splitting_type = multiplicative
+    []
+    [phi]
+      vars = 'phi'
+      petsc_options_iname = '-ksp_type -pc_type -pc_hypre_type -pc_hypre_boomeramg_strong_threshold'
+      petsc_options_value = 'preonly hypre boomeramg 0.5'
+    []
+    [T]
+      vars = 'T'
+      petsc_options_iname = '-ksp_type -pc_type -pc_hypre_type -pc_hypre_boomeramg_strong_threshold'
+      petsc_options_value = 'preonly hypre boomeramg 0.5'
+    []
   []
 []
-
 
 [Postprocessors]
-  # Total power per unit cross-sectional area [W/cm^2]
+  #Old Method
+  [phi_fuel_integral]
+    type = ElementIntegralVariablePostprocessor
+    variable = phi
+    block = 'fuel'
+    force_preaux = true
+    execute_on = 'INITIAL LINEAR TIMESTEP_END'
+  []
+  [unnormalized_power]
+    type = ADElementIntegralMaterialProperty
+    mat_prop = power_density_mat
+    block = 'fuel' # With multiple enrichments, list all fuel blocks: 'fuel_low fuel_high'
+    force_preaux = true
+    execute_on = 'INITIAL LINEAR TIMESTEP_END'
+  []
   [total_power]
     type = ElementIntegralVariablePostprocessor
     variable = power_density
-    execute_on = 'INITIAL LINEAR TIMESTEP_END'
+    block = 'fuel'
+    execute_on = 'INITIAL TIMESTEP_END'
   []
-
-  # Peak centerline temperature at x = 0 [K]
   [max_temp]
     type = NodalExtremeValue
     variable = T
     value_type = max
+    execute_on = 'TIMESTEP_END'
   []
-
-  # Core-average temperature [K]
   [avg_temp]
     type = ElementAverageValue
     variable = T
+    execute_on = 'TIMESTEP_END'
+  []
+  [k_eff]
+    type = VectorPostprocessorComponent
+    vectorpostprocessor = eigenvalues
+    vector_name = eigen_values_real
+    index = 0
+    execute_on = 'TIMESTEP_END'
+  []
+  [phi_fuel_avg]
+    type = ElementAverageValue
+    variable = phi
+    block = 'fuel'
+    execute_on = 'INITIAL LINEAR TIMESTEP_END'
   []
 []
 
 [VectorPostprocessors]
-  # Outputs k_eff = 1 / lambda to CSV
   [eigenvalues]
     type = Eigenvalues
     inverse_eigenvalue = true
+    execute_on = 'TIMESTEP_END'
   []
+[]
+
+[Debug]
+  show_var_residual_norms = true
 []
 
 [Executioner]
   type = Eigenvalue
   solve_type = PJFNK
+  automatic_scaling = true
 
-  petsc_options_iname = '-pc_type -pc_hypre_type'
-  petsc_options_value = 'hypre    boomeramg'
+  petsc_options = '-eps_power_ksp_gmres_modifiedgramschmidt -eps_power_ksp_converged_reason'
+  petsc_options_iname = '-eps_power_ksp_type -eps_power_ksp_pc_side -eps_power_ksp_gmres_restart -eps_power_ksp_max_it'
+  petsc_options_value = 'fgmres right 150 100'
 
   free_power_iterations = 10
   nl_max_its = 100
   nl_rel_tol = 1e-8
-  nl_abs_tol = 1e-10
+  nl_abs_tol = 1e-9
 
-  # Normalizes phi so total_power == normal_factor
-  # (Set to 50.0 W/cm^2 so centerline T stays realistic for a 50 cm conductive slab)
-  normalization = total_power
-  normal_factor = 1.0e5
+  l_tol = 1e-2
+  l_max_its = 100
+
+  # Normalizes phi, to be mesh independent
+  normalization = phi_fuel_avg
+  normal_factor = 1.0
 []
 
 [Outputs]
+  hide = 'unnorm_power_density'
   exodus = true # Outputs phi, T, and power_density to SingleGroupTest_out.e
   csv = true    # Outputs k_eff, total_power, max_temp, and avg_temp to CSV
 []
+
+
+#Checkl performance
+#[Outputs]
+#  exodus = false
+#  csv = false
+#  [perf_graph]
+#    type = PerfGraphOutput
+#    execute_on = 'FINAL'
+#    level = 2
+#    heaviest_branch = true
+#  []
+#[]
